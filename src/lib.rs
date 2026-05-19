@@ -10,6 +10,7 @@ pub mod clone;
 pub mod error;
 pub mod git;
 pub mod server;
+pub mod venv;
 pub mod worktree;
 
 pub use error::{Error, Result};

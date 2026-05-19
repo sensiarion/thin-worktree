@@ -5,6 +5,7 @@ use std::time::UNIX_EPOCH;
 use crate::clone::{clone_entry, probe_reflink, CloneStats};
 use crate::error::{Error, Result};
 use crate::git;
+use crate::venv::{self, VenvInfo};
 
 const LIST_CAP: usize = 500;
 
@@ -17,6 +18,10 @@ pub struct CreateReport {
     pub stats: CloneStats,
     /// Always true on success: contents are reflinked, not full-copied.
     pub copy_on_write: bool,
+    /// Python virtualenvs found among the cloned files, with relocatability
+    /// warnings (non-relocatable venvs keep the original absolute path in
+    /// `activate`/console scripts).
+    pub venvs: Vec<VenvInfo>,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -92,6 +97,8 @@ pub fn create(
         clone_entry(&root, &worktree, &entry.rel, &mut stats)?;
     }
 
+    let venvs = venv::scan(&worktree, &entries);
+
     Ok(CreateReport {
         worktree,
         branch: branch.to_string(),
@@ -99,6 +106,7 @@ pub fn create(
         non_git_entries: entries.len(),
         stats,
         copy_on_write: true,
+        venvs,
     })
 }
 

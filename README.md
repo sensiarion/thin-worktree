@@ -71,3 +71,23 @@ thin-worktree serve     # explicit MCP stdio server (default with no subcommand)
   bottleneck is the inode/metadata count, not bytes — fast, but not instant.
 - **Worktree path must be outside the main tree** (enforced).
 - Windows symlink recreation needs Developer Mode / privilege.
+
+### Python virtualenvs
+
+Package contents (`site-packages`, incl. multi-GB deps like torch) are
+reflinked and **never reinstalled** — they are path-independent. Only the tiny
+venv *scaffolding* (`activate`, `pyvenv.cfg`, `bin/` console-script shebangs)
+bakes an absolute path and goes stale when cloned to a new location.
+
+`create_worktree` scans cloned non-git dirs for `pyvenv.cfg` and reports each
+venv under `venvs` with a `manager` + `warning`:
+
+| `manager` | Meaning | Action in the worktree |
+|-----------|---------|------------------------|
+| `uv_relocatable` | `uv venv --relocatable` — scaffolding is path-independent | Nothing, just works |
+| `uv` | `uv venv` default | Use `uv run` / `<venv>/bin/python -m <tool>` (works); `activate`/scripts point at the original path |
+| `stdlib` | `python -m venv` / virtualenv / poetry in-project | Use `<venv>/bin/python -m <tool>` (works); `activate`/`pip`/scripts point at the original path |
+
+Poetry's default (non-in-project) venv lives outside the repo, so it isn't
+cloned at all — both worktrees share it. For per-worktree isolation, prefer
+`uv venv --relocatable`.

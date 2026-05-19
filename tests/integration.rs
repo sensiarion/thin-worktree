@@ -192,6 +192,39 @@ mod promote {
     }
 }
 
+mod venvs {
+    use super::*;
+    use thin_worktree::venv::VenvManager;
+
+    #[test]
+    fn stdlib_venv_is_flagged_non_relocatable() {
+        let fx = setup();
+        let status = Command::new("python3")
+            .args(["-m", "venv", ".venv"])
+            .current_dir(&fx.repo)
+            .status()
+            .expect("python3 runs");
+        if !status.success() {
+            eprintln!("skipping: python3 -m venv unavailable");
+            return;
+        }
+        fs::write(fx.repo.join(".gitignore"), ".env\nnode_modules/\n.venv/\n").unwrap();
+
+        let report =
+            worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        let venv = report
+            .venvs
+            .iter()
+            .find(|v| v.path == ".venv")
+            .expect("cloned .venv detected");
+        assert!(
+            matches!(venv.manager, VenvManager::Stdlib) && venv.warning.is_some(),
+            "stdlib venv must carry a non-relocatable warning, got {venv:?}"
+        );
+    }
+}
+
 mod remove {
     use super::*;
 
