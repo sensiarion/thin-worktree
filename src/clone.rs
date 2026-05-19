@@ -2,12 +2,15 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::{Error, Result};
+use crate::ignore::Ignore;
 
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct CloneStats {
     pub files: u64,
     pub dirs: u64,
     pub symlinks: u64,
+    /// Paths skipped due to `.workdirignore`.
+    pub excluded: u64,
     /// Logical bytes cloned (physical disk use is ~0 until written, thanks to COW).
     pub bytes: u64,
 }
@@ -88,18 +91,31 @@ fn clone_symlink(src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<()> {
     Ok(())
 }
 
-fn clone_tree(src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<()> {
+fn clone_tree(
+    src: &Path,
+    dst: &Path,
+    rel: &str,
+    ignore: &Ignore,
+    stats: &mut CloneStats,
+) -> Result<()> {
     fs::create_dir_all(dst)?;
     stats.dirs += 1;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
+        let name = entry.file_name();
+        let child_rel = format!("{rel}/{}", name.to_string_lossy());
+        let is_dir = file_type.is_dir() && !file_type.is_symlink();
+        if ignore.is_excluded(&child_rel, is_dir) {
+            stats.excluded += 1;
+            continue;
+        }
         let from = entry.path();
-        let to = dst.join(entry.file_name());
+        let to = dst.join(&name);
         if file_type.is_symlink() {
             clone_symlink(&from, &to, stats)?;
         } else if file_type.is_dir() {
-            clone_tree(&from, &to, stats)?;
+            clone_tree(&from, &to, &child_rel, ignore, stats)?;
         } else {
             reflink_file(&from, &to, stats)?;
         }
@@ -110,17 +126,28 @@ fn clone_tree(src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<()> {
 /// COW-clone one repo-relative entry from `src_root` into `dst_root`.
 /// Files/dirs are reflinked; symlinks are recreated as symlinks. Used for
 /// both worktree creation and `promote` (just swap the roots).
-pub fn clone_entry(src_root: &Path, dst_root: &Path, rel: &str, stats: &mut CloneStats) -> Result<()> {
+pub fn clone_entry(
+    src_root: &Path,
+    dst_root: &Path,
+    rel: &str,
+    ignore: &Ignore,
+    stats: &mut CloneStats,
+) -> Result<()> {
     let native: std::path::PathBuf = rel.split('/').collect();
     let src = src_root.join(&native);
     let dst = dst_root.join(&native);
     let meta = src
         .symlink_metadata()
         .map_err(|_| Error::PathNotFound(rel.to_string()))?;
+    let is_dir = meta.is_dir() && !meta.file_type().is_symlink();
+    if ignore.is_excluded(rel, is_dir) {
+        stats.excluded += 1;
+        return Ok(());
+    }
     if meta.file_type().is_symlink() {
         clone_symlink(&src, &dst, stats)
     } else if meta.is_dir() {
-        clone_tree(&src, &dst, stats)
+        clone_tree(&src, &dst, rel, ignore, stats)
     } else {
         reflink_file(&src, &dst, stats)
     }

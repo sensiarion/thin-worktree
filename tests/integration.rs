@@ -192,6 +192,47 @@ mod promote {
     }
 }
 
+mod workdirignore {
+    use super::*;
+
+    #[test]
+    fn excludes_listed_dir_from_clone() {
+        let fx = setup();
+        fs::write(fx.repo.join(".workdirignore"), "node_modules/\n").unwrap();
+
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        assert!(
+            !fx.worktree_path.join("node_modules").exists(),
+            "node_modules should be skipped by .workdirignore"
+        );
+    }
+
+    #[test]
+    fn still_clones_non_excluded_files() {
+        let fx = setup();
+        fs::write(fx.repo.join(".workdirignore"), "node_modules/\n").unwrap();
+
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        assert!(
+            fx.worktree_path.join(".env").is_file(),
+            ".env must still be cloned when only node_modules is excluded"
+        );
+    }
+
+    #[test]
+    fn report_marks_workdirignore_applied() {
+        let fx = setup();
+        fs::write(fx.repo.join(".workdirignore"), "node_modules/\n").unwrap();
+
+        let report =
+            worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        assert!(report.workdirignore_applied && report.stats.excluded >= 1);
+    }
+}
+
 mod venvs {
     use super::*;
     use thin_worktree::venv::VenvManager;

@@ -5,6 +5,7 @@ use std::time::UNIX_EPOCH;
 use crate::clone::{clone_entry, probe_reflink, CloneStats};
 use crate::error::{Error, Result};
 use crate::git;
+use crate::ignore::Ignore;
 use crate::venv::{self, VenvInfo};
 
 const LIST_CAP: usize = 500;
@@ -18,6 +19,9 @@ pub struct CreateReport {
     pub stats: CloneStats,
     /// Always true on success: contents are reflinked, not full-copied.
     pub copy_on_write: bool,
+    /// Whether a repo-root `.workdirignore` was applied. `stats.excluded`
+    /// counts paths it skipped.
+    pub workdirignore_applied: bool,
     /// Python virtualenvs found among the cloned files, with relocatability
     /// warnings (non-relocatable venvs keep the original absolute path in
     /// `activate`/console scripts).
@@ -92,9 +96,11 @@ pub fn create(
     probe_reflink(&worktree)?;
 
     let entries = git::non_git_entries(&root)?;
+    let ignore = Ignore::load(&root);
+    let workdirignore_applied = !ignore.is_empty();
     let mut stats = CloneStats::default();
     for entry in &entries {
-        clone_entry(&root, &worktree, &entry.rel, &mut stats)?;
+        clone_entry(&root, &worktree, &entry.rel, &ignore, &mut stats)?;
     }
 
     let venvs = venv::scan(&worktree, &entries);
@@ -106,6 +112,7 @@ pub fn create(
         non_git_entries: entries.len(),
         stats,
         copy_on_write: true,
+        workdirignore_applied,
         venvs,
     })
 }
@@ -202,7 +209,7 @@ pub fn promote(repo_dir: &Path, worktree: &Path, paths: &[String]) -> Result<Pro
         if git::is_tracked(&root, rel)? {
             return Err(Error::TrackedPathRejected(rel.clone()));
         }
-        clone_entry(worktree, &root, rel, &mut stats)?;
+        clone_entry(worktree, &root, rel, &Ignore::default(), &mut stats)?;
         promoted.push(rel.clone());
     }
     Ok(PromoteReport { promoted, stats })

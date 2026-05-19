@@ -60,6 +60,31 @@ thin-worktree remove  --worktree ../myrepo-feat --force
 thin-worktree serve     # explicit MCP stdio server (default with no subcommand)
 ```
 
+## Excluding paths: `.workdirignore`
+
+Some non-git paths must **not** be cloned — they bake an absolute path or
+machine state and break when relocated: a non-relocatable `.venv/`, unix
+sockets, pid/lock files, host-specific caches.
+
+Put a `.workdirignore` at the **repo root**. Syntax is
+.dockerignore/.gitignore style:
+
+```gitignore
+# skip a non-relocatable venv (recreate it fresh in the worktree)
+.venv/
+# host-specific caches anywhere
+**/.cache/
+*.sock
+# but keep this one
+!important.sock
+```
+
+Rules: `#` comment, `!` re-include, leading or internal `/` anchors to repo
+root, trailing `/` = directory-only, `*` (not `/`), `**` (any incl `/`), `?`
+(one, not `/`). Last matching rule wins. Applied both to top-level non-git
+entries and to paths nested inside cloned dirs. The `create_worktree` report
+shows `workdirignore_applied` and `stats.excluded`.
+
 ## Caveats
 
 - **Cargo `target/`**: Cargo embeds absolute paths in some artifacts, so a few

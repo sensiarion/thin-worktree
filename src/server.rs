@@ -29,6 +29,20 @@ What this means for you, the agent:
   hard-fails instead of doing a huge full copy. Use APFS / btrfs / \
   XFS(reflink=1) / Windows ReFS Dev Drive.
 
+Excluding paths that break when relocated:
+- Some non-git paths must NOT be cloned because they bake an absolute path \
+  or machine state: non-relocatable `.venv/` (see venv warnings in the \
+  create report), unix sockets, pid/lock files, machine-specific caches.
+- Create/edit a `.workdirignore` file at the REPO ROOT to skip them. Syntax \
+  is .dockerignore/.gitignore style: `#` comments, `!` to re-include, \
+  leading or internal `/` anchors to the repo root, trailing `/` = \
+  directory-only, `*` (not `/`), `**` (any), `?`. Last matching rule wins.
+- Example `.workdirignore`: a line `.venv/` skips a non-relocatable venv so \
+  the agent recreates it fresh in the worktree instead of inheriting a \
+  stale one. The create report shows `workdirignore_applied` and \
+  `stats.excluded` (count skipped). Prefer this over letting a broken venv \
+  or socket get cloned.
+
 Tools: create_worktree, list_worktrees, worktree_status, promote, \
 remove_worktree.";
 
