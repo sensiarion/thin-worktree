@@ -1,0 +1,211 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tempfile::TempDir;
+use thin_worktree::error::Error;
+use thin_worktree::worktree;
+
+struct Fixture {
+    _repo_tmp: TempDir,
+    _wt_tmp: TempDir,
+    repo: PathBuf,
+    worktree_path: PathBuf,
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// A repo with one committed tracked file, plus gitignored `.env` and
+/// `node_modules/pkg/index.js` that a fresh worktree would NOT contain.
+fn setup() -> Fixture {
+    let repo_tmp = TempDir::new().expect("repo tmp");
+    let wt_tmp = TempDir::new().expect("worktree tmp");
+    let repo = repo_tmp.path().to_path_buf();
+
+    git(&repo, &["-c", "init.defaultBranch=main", "init"]);
+    git(&repo, &["config", "user.email", "t@t.t"]);
+    git(&repo, &["config", "user.name", "t"]);
+
+    fs::write(repo.join("tracked.txt"), "tracked\n").unwrap();
+    fs::write(repo.join(".gitignore"), ".env\nnode_modules/\n").unwrap();
+    git(&repo, &["add", "tracked.txt", ".gitignore"]);
+    git(&repo, &["commit", "-m", "init"]);
+
+    fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+    fs::create_dir_all(repo.join("node_modules/pkg")).unwrap();
+    fs::write(repo.join("node_modules/pkg/index.js"), "module.exports={}\n").unwrap();
+
+    let worktree_path = wt_tmp.path().join("wt");
+    Fixture {
+        _repo_tmp: repo_tmp,
+        _wt_tmp: wt_tmp,
+        repo,
+        worktree_path,
+    }
+}
+
+mod create {
+    use super::*;
+
+    #[test]
+    fn clones_gitignored_files_into_new_worktree() {
+        let fx = setup();
+
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path))
+            .expect("create worktree");
+
+        assert_eq!(
+            fs::read_to_string(fx.worktree_path.join(".env")).unwrap(),
+            "SECRET=1\n",
+            "gitignored .env should be COW-cloned into the worktree"
+        );
+    }
+
+    #[test]
+    fn clones_nested_gitignored_dir() {
+        let fx = setup();
+
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        assert!(
+            fx.worktree_path.join("node_modules/pkg/index.js").is_file(),
+            "ignored node_modules tree should be cloned"
+        );
+    }
+
+    #[test]
+    fn keeps_tracked_files_from_git_checkout() {
+        let fx = setup();
+
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(fx.worktree_path.join("tracked.txt")).unwrap(),
+            "tracked\n"
+        );
+    }
+
+    #[test]
+    fn does_not_copy_dot_git_directory() {
+        let fx = setup();
+
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        // git worktrees use a `.git` FILE pointer, never a copied objects dir.
+        assert!(
+            fx.worktree_path.join(".git").is_file(),
+            ".git must be the git-managed pointer file, not a cloned dir"
+        );
+    }
+
+    #[test]
+    fn returns_error_when_not_a_git_repo() {
+        let tmp = TempDir::new().unwrap();
+
+        let err = worktree::create(tmp.path(), "x", None, None).unwrap_err();
+
+        assert!(matches!(err, Error::NotAGitRepo(_)), "got {err:?}");
+    }
+}
+
+mod cow_isolation {
+    use super::*;
+
+    #[test]
+    fn editing_worktree_clone_does_not_touch_main_tree() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        fs::write(fx.worktree_path.join(".env"), "SECRET=changed\n").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(fx.repo.join(".env")).unwrap(),
+            "SECRET=1\n",
+            "COW clone must be independent — main tree .env unchanged"
+        );
+    }
+}
+
+mod status {
+    use super::*;
+
+    #[test]
+    fn reports_modified_non_git_file() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fs::write(fx.worktree_path.join(".env"), "SECRET=changed-bigger\n").unwrap();
+
+        let report = worktree::status(&fx.repo, &fx.worktree_path).unwrap();
+
+        assert!(
+            report.modified.iter().any(|p| p == ".env"),
+            "expected .env in modified, got {report:?}"
+        );
+    }
+}
+
+mod promote {
+    use super::*;
+
+    #[test]
+    fn copies_changed_non_git_file_back_to_main() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fs::write(fx.worktree_path.join(".env"), "SECRET=promoted\n").unwrap();
+
+        worktree::promote(&fx.repo, &fx.worktree_path, &[".env".to_string()]).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(fx.repo.join(".env")).unwrap(),
+            "SECRET=promoted\n"
+        );
+    }
+
+    #[test]
+    fn rejects_git_tracked_path() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        let err = worktree::promote(&fx.repo, &fx.worktree_path, &["tracked.txt".to_string()])
+            .unwrap_err();
+
+        assert!(matches!(err, Error::TrackedPathRejected(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn rejects_path_traversal() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        let err = worktree::promote(&fx.repo, &fx.worktree_path, &["../escape".to_string()])
+            .unwrap_err();
+
+        assert!(matches!(err, Error::InvalidPath(_)), "got {err:?}");
+    }
+}
+
+mod remove {
+    use super::*;
+
+    #[test]
+    fn removed_worktree_drops_out_of_list() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        worktree::remove(&fx.repo, &fx.worktree_path, true).unwrap();
+
+        let listed = worktree::list(&fx.repo).unwrap();
+        assert!(
+            !listed.iter().any(|w| w.path == fx.worktree_path),
+            "removed worktree still listed: {listed:?}"
+        );
+    }
+}

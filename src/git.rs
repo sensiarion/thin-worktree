@@ -1,0 +1,168 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::error::{Error, Result};
+
+/// A non-git path relative to the repository root.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Entry {
+    /// Repo-relative POSIX path. Directories keep no trailing slash.
+    pub rel: String,
+    pub is_dir: bool,
+}
+
+/// A worktree as reported by `git worktree list --porcelain`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+}
+
+fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(Error::Git {
+            args: args.join(" "),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        });
+    }
+    Ok(out.stdout)
+}
+
+/// Resolve the main working-tree root for any directory inside a repo.
+pub fn repo_root(dir: &Path) -> Result<PathBuf> {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()?;
+    if !out.status.success() {
+        return Err(Error::NotAGitRepo(dir.to_path_buf()));
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    Ok(PathBuf::from(s.trim()))
+}
+
+fn path_arg(p: &Path) -> Result<&str> {
+    p.to_str()
+        .ok_or_else(|| Error::InvalidPath(p.display().to_string()))
+}
+
+/// `git worktree add -b <branch> <path> [<base>]`.
+pub fn worktree_add(root: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<()> {
+    let path = path_arg(path)?;
+    let mut args = vec!["worktree", "add", "-b", branch, path];
+    if let Some(base) = base {
+        args.push(base);
+    }
+    run(root, &args)?;
+    Ok(())
+}
+
+pub fn worktree_remove(root: &Path, path: &Path, force: bool) -> Result<()> {
+    let path = path_arg(path)?;
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(path);
+    run(root, &args)?;
+    Ok(())
+}
+
+pub fn worktree_list(root: &Path) -> Result<Vec<Worktree>> {
+    let out = run(root, &["worktree", "list", "--porcelain"])?;
+    let text = String::from_utf8_lossy(&out);
+    let mut worktrees = Vec::new();
+    let mut cur: Option<Worktree> = None;
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            if let Some(w) = cur.take() {
+                worktrees.push(w);
+            }
+            cur = Some(Worktree {
+                path: PathBuf::from(p),
+                branch: None,
+                head: None,
+            });
+        } else if let Some(h) = line.strip_prefix("HEAD ") {
+            if let Some(w) = cur.as_mut() {
+                w.head = Some(h.to_string());
+            }
+        } else if let Some(b) = line.strip_prefix("branch ") {
+            if let Some(w) = cur.as_mut() {
+                w.branch = Some(b.trim_start_matches("refs/heads/").to_string());
+            }
+        }
+    }
+    if let Some(w) = cur.take() {
+        worktrees.push(w);
+    }
+    Ok(worktrees)
+}
+
+fn collect_zero_terminated(bytes: &[u8], is_dir: bool, out: &mut Vec<Entry>) {
+    for raw in bytes.split(|b| *b == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let mut rel = String::from_utf8_lossy(raw).into_owned();
+        let dir = is_dir || rel.ends_with('/');
+        while rel.ends_with('/') {
+            rel.pop();
+        }
+        if rel.is_empty() || rel == ".git" || rel.starts_with(".git/") {
+            continue;
+        }
+        out.push(Entry { rel, is_dir: dir });
+    }
+}
+
+/// Every path present on disk that a fresh `git worktree add` would NOT
+/// create: gitignored entries (fully-ignored dirs collapsed to a single
+/// entry, so `node_modules/` / `target/` are one walk) plus untracked files.
+pub fn non_git_entries(root: &Path) -> Result<Vec<Entry>> {
+    let ignored = run(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )?;
+    let untracked = run(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )?;
+
+    let mut entries = Vec::new();
+    collect_zero_terminated(&ignored, false, &mut entries);
+    collect_zero_terminated(&untracked, false, &mut entries);
+
+    entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+    entries.dedup_by(|a, b| a.rel == b.rel);
+    Ok(entries)
+}
+
+/// True if `rel` is tracked in the index at `root`.
+pub fn is_tracked(root: &Path, rel: &str) -> Result<bool> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "--error-unmatch", "--", rel])
+        .output()?;
+    Ok(out.status.success())
+}
