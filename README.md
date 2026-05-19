@@ -21,45 +21,68 @@ Supported: **APFS** (macOS), **btrfs** / **XFS `reflink=1`** / bcachefs
 
 ## Install
 
-```sh
-cargo install --path .
-# or: cargo build --release  -> target/release/thin-worktree
-```
+No build step. Prebuilt binaries ship through
+[mcp-bin](https://github.com/sensiarion/mcp-bin): `npx -y mcp-bin
+sensiarion/thin-worktree` resolves the arch-matched binary from the latest
+GitHub release on first launch and caches it in `~/.mcp-bin`. Prebuilt
+targets: **macOS arm64, Linux x86_64, Linux arm64, Windows x86_64** (Intel
+macOS: build from source — `cargo build --release`).
 
-Register with Claude Code:
+### As a Claude Code plugin (recommended)
 
-```sh
-claude mcp add thin-worktree -- thin-worktree
-```
-
-(Run the command from inside the repo you want to manage, or pass `repo` to
-each tool. The server's working directory is the default repo.)
-
-## Install as a Claude Code plugin (recommended)
-
-The repo *is* a Claude Code plugin: it bundles the MCP server plus two hooks.
-
-```sh
-cargo install --path .          # puts `thin-worktree` on PATH (hooks need it)
-```
-
-Then in Claude Code:
+The repo *is* a Claude Code plugin — bundled MCP server + two hooks:
 
 ```
-/plugin marketplace add /path/to/thin-worktree
+/plugin marketplace add sensiarion/thin-worktree
 /plugin install thin-worktree
 ```
 
-This wires up:
-- the **`thin-worktree` MCP server** (tools below),
-- a **SessionStart** hook that tells the agent the capability exists and how
-  to use it (no need to prompt it),
+Wires up:
+- the **MCP server** (`npx -y mcp-bin sensiarion/thin-worktree@vX`, tools below),
+- a **SessionStart** hook so the agent knows the capability exists,
 - a **PostToolUse** guarded **auto-COW** hook: a raw `git worktree add` is
-  automatically COW-populated — only on a reflink-capable FS, idempotent,
-  silent no-op otherwise (never breaks the command).
+  auto COW-populated — only on a reflink-capable FS, idempotent, silent
+  no-op otherwise (never breaks the command).
 
-Cursor / other MCP clients: register the server directly —
-`{"command":"thin-worktree"}` — hooks are Claude Code-specific.
+The hooks run the `thin-worktree` binary directly (multiplatform — no
+shell/python). **Add `~/.mcp-bin/bin` to your `PATH`** so they resolve it:
+
+```sh
+# bash/zsh — add to ~/.zshrc or ~/.bashrc
+export PATH="$HOME/.mcp-bin/bin:$PATH"
+```
+
+```powershell
+# Windows PowerShell profile
+$env:Path = "$HOME\.mcp-bin\bin;$env:Path"
+```
+
+mcp-bin keeps `~/.mcp-bin/bin/<name>` symlinked to the newest cached version
+of each server binary, so once any session has launched the MCP server the
+hooks find `thin-worktree` there.
+
+### Plain MCP client (Cursor, etc.)
+
+`.mcp.json` / `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "thin-worktree": {
+      "command": "npx",
+      "args": ["-y", "mcp-bin", "sensiarion/thin-worktree"]
+    }
+  }
+}
+```
+
+Hooks are Claude-Code-specific; other clients get the MCP tools only.
+
+### From source
+
+```sh
+cargo install --path .   # puts `thin-worktree` on PATH directly
+```
 
 ## MCP tools
 
@@ -143,3 +166,26 @@ venv under `venvs` with a `manager` + `warning`:
 Poetry's default (non-in-project) venv lives outside the repo, so it isn't
 cloned at all — both worktrees share it. For per-worktree isolation, prefer
 `uv venv --relocatable`.
+
+## Releasing (maintainers / agents)
+
+The version is hand-duplicated (Cargo.toml, the plugin `"version"`, and the
+plugin's **pinned `sensiarion/thin-worktree@vX` mcp-bin tag**). The pin must
+match the crate version — mcp-bin caches a tag forever, so a stale pin would
+keep serving the old binary. **Never edit them individually** — one command
+keeps them in lockstep (the MCP handshake version follows
+`CARGO_PKG_VERSION`, so it needs no separate edit):
+
+```
+cargo xtask bump 0.2.0     # Cargo.toml + plugin.json version + pinned tag
+# then:
+#  1. add a CHANGELOG.md entry (BREAKING: prefix if applicable)
+#  2. cargo build            # refreshes Cargo.lock
+#  3. commit, git tag -a v0.2.0 -m v0.2.0
+#  4. git push origin main && git push origin v0.2.0
+```
+
+Pushing a `v*` tag triggers `.github/workflows/release.yml` (cargo-dist):
+builds macOS arm64 + Linux x64/arm64 + Windows x64 archives, each with a
+`.sha256`, and publishes the GitHub release. mcp-bin downloads and
+checksum-verifies from there.

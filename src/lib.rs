@@ -9,6 +9,7 @@
 pub mod clone;
 pub mod error;
 pub mod git;
+pub mod hook;
 pub mod ignore;
 pub mod server;
 pub mod venv;

@@ -1,0 +1,25 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist'
+[dist]
+cargo-dist-version = "0.30.0"
+ci = "github"
+installers = ["shell"]
+# All major platforms EXCEPT old Intel macOS (x86_64-apple-darwin): the
+# Intel-mac runner queue is unreliable and Apple Silicon is native via
+# aarch64-apple-darwin. Windows is x86_64-pc-windows-msvc (no native deps
+# to break the MSVC link). Linux x64 + arm64.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+
+# Pin macOS to a current GA image; Linux runners to ubuntu-24.04 (glibc
+# 2.39) with a NATIVE arm runner for the arm64 target.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-14"
+x86_64-unknown-linux-gnu = "ubuntu-24.04"
+aarch64-unknown-linux-gnu = "ubuntu-24.04-arm"

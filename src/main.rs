@@ -6,7 +6,7 @@ use rmcp::transport::stdio;
 use rmcp::ServiceExt;
 use tracing_subscriber::EnvFilter;
 
-use thin_worktree::{server::ThinWorktree, worktree};
+use thin_worktree::{hook, server::ThinWorktree, worktree};
 
 #[derive(Parser)]
 #[command(name = "thin-worktree", version, about)]
@@ -19,6 +19,9 @@ struct Cli {
 enum Command {
     /// Run the MCP server over stdio (default when no subcommand).
     Serve,
+    /// Claude Code hook entry points (used by the bundled plugin).
+    #[command(subcommand)]
+    Hook(HookCmd),
     /// Create a worktree and COW-clone non-git files into it.
     Create {
         #[arg(long)]
@@ -67,6 +70,14 @@ enum Command {
         #[arg(long)]
         repo: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum HookCmd {
+    /// Print SessionStart awareness context (stdout becomes session context).
+    SessionStart,
+    /// PostToolUse(Bash) guarded auto-COW; reads the hook JSON from stdin.
+    AutoCow,
 }
 
 fn cwd() -> PathBuf {
@@ -119,6 +130,16 @@ fn run_cli(command: Command) -> Result<()> {
         } => {
             worktree::remove(&repo.unwrap_or_else(cwd), &wt, force)?;
             print_json(&serde_json::json!({ "removed": true }))
+        }
+        Command::Hook(HookCmd::SessionStart) => {
+            println!("{}", hook::SESSION_START);
+            Ok(())
+        }
+        Command::Hook(HookCmd::AutoCow) => {
+            if let Some(msg) = hook::auto_cow(std::io::stdin().lock()) {
+                println!("{msg}");
+            }
+            Ok(())
         }
     }
 }

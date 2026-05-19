@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "thin-worktree": {
+      "command": "npx",
+      "args": ["-y", "mcp-bin", "sensiarion/thin-worktree"]
+    }
+  }
+}

@@ -1,13 +1,14 @@
 {
   "name": "thin-worktree",
+  "version": "0.1.0",
   "description": "COW-cloning git worktrees: reflinks all non-git files (node_modules, target, .env) into new worktrees. Bundles the thin-worktree MCP server, a SessionStart awareness hook, and a guarded auto-COW hook on `git worktree add`.",
   "author": {
-    "name": "izertmi"
+    "name": "sensiarion"
   },
   "mcpServers": {
     "thin-worktree": {
-      "command": "thin-worktree",
-      "args": []
+      "command": "npx",
+      "args": ["-y", "mcp-bin", "sensiarion/thin-worktree@v0.1.0"]
     }
   },
   "hooks": {
@@ -16,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "command": "thin-worktree hook session-start",
             "timeout": 5,
             "statusMessage": "Loading thin-worktree context..."
           }
@@ -29,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/auto-cow.sh\"",
+            "command": "thin-worktree hook auto-cow",
             "timeout": 60,
             "statusMessage": "thin-worktree auto-COW..."
           }

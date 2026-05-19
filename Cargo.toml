@@ -5,7 +5,11 @@ edition = "2021"
 rust-version = "1.85"
 description = "COW-cloning git worktree MCP server: reflinks all non-git files (node_modules, target, .env) into new worktrees"
 license = "MIT"
-repository = "https://github.com/izertmi/thin-worktree"
+authors = ["sensiarion"]
+repository = "https://github.com/sensiarion/thin-worktree"
+
+[workspace]
+members = ["xtask"]
 
 [[bin]]
 name = "thin-worktree"
@@ -38,3 +42,13 @@ future_incompatible = "warn"
 [lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "allow", priority = -1 }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+# cargo-dist builds release artifacts with `--profile dist`.
+[profile.dist]
+inherits = "release"
+lto = "thin"
