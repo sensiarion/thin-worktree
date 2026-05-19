@@ -11,67 +11,37 @@ use serde::Serialize;
 use crate::worktree;
 
 const INSTRUCTIONS: &str = "\
-thin-worktree creates git worktrees whose non-git files (everything gitignored \
-or untracked: node_modules/, Cargo target/, .env, local config) are \
-COPY-ON-WRITE clones of the main working tree.
+thin-worktree: git worktrees whose non-git files (gitignored+untracked: \
+node_modules/, target/, .env) are COPY-ON-WRITE clones of the main tree.
 
-What this means for you, the agent:
-- A new worktree is fully usable immediately: deps and env files are already \
-  there. No reinstall needed.
-- Those clones are INDEPENDENT. Rebuilding target/, mutating node_modules, \
-  editing .env in the worktree is cheap and does NOT affect the main tree.
-- Non-git changes are NOT auto-synced back. Call `worktree_status` to see \
-  changed/added/deleted non-git files, then `promote` to copy chosen ones \
-  back to the main tree.
-- Git-tracked changes flow back via normal git/branch/PR flow, NOT promote \
-  (promote refuses tracked paths).
-- COW-only: on a filesystem without reflink support, `create_worktree` \
-  hard-fails instead of doing a huge full copy. Use APFS / btrfs / \
-  XFS(reflink=1) / Windows ReFS Dev Drive.
+Core:
+- New worktree usable immediately; deps/env already there, no reinstall.
+- Clones INDEPENDENT + cheap; editing/rebuilding them never touches main.
+- Non-git changes NOT auto-synced: `worktree_status` to see, `promote` to \
+  copy chosen ones back. Tracked changes use git/branch/PR (promote refuses \
+  tracked paths).
+- COW-only: non-reflink FS -> create hard-fails (no full copy). Need APFS / \
+  btrfs / XFS(reflink=1) / Windows ReFS.
+- create/populate idempotent: safe on an existing/already-made worktree \
+  (incl. Claude Code .claude/worktrees) -> just COW-fills it.
 
-Excluding paths that break when relocated:
-- Some non-git paths must NOT be cloned because they bake an absolute path \
-  or machine state: non-relocatable `.venv/` (see venv warnings in the \
-  create report), unix sockets, pid/lock files, machine-specific caches.
-- Create/edit a `.workdirignore` file at the REPO ROOT to skip them. Syntax \
-  is .dockerignore/.gitignore style: `#` comments, `!` to re-include, \
-  leading or internal `/` anchors to the repo root, trailing `/` = \
-  directory-only, `*` (not `/`), `**` (any), `?`. Last matching rule wins.
-- Example `.workdirignore`: a line `.venv/` skips a non-relocatable venv so \
-  the agent recreates it fresh in the worktree instead of inheriting a \
-  stale one. The create report shows `workdirignore_applied` and \
-  `stats.excluded` (count skipped). Prefer this over letting a broken venv \
-  or socket get cloned.
+.workdirignore (repo root, .gitignore/.dockerignore syntax: # ! / ** * ?, \
+trailing / = dir, last match wins): skip paths that break when relocated \
+(non-relocatable .venv/, sockets, pid/lock, host caches). Report -> \
+workdirignore_applied + stats.excluded.
 
-Handling a non-relocatable venv (create/populate report `venvs[]`):
-- `manager: uv_relocatable` -> nothing to do, it just works.
-- `manager: uv` or `stdlib` (warning set) -> the cloned venv's site-packages \
-  (incl. heavy deps like torch) are fine and import correctly, but \
-  `activate`, `pip`, console scripts point at the ORIGINAL path. Either keep \
-  using `<venv>/bin/python -m <tool>` / `uv run`, OR recreate it properly. \
-  RECREATING IS DESTRUCTIVE/SLOW: ALWAYS ASK THE USER FIRST. Only after the \
-  user agrees, in the worktree:
-  * uv project: `uv venv --relocatable .venv && uv sync` (or `uv pip install \
-    -r requirements.txt`). Re-add `.venv/` is unnecessary; relocatable is \
-    path-independent.
-  * stdlib/virtualenv: add `.venv/` to `.workdirignore` so it is not cloned, \
-    then `python3 -m venv .venv && .venv/bin/python -m pip install -r \
-    requirements.txt` (or `-e .`).
-  * poetry: poetry has no relocatable mode. Its default venv lives outside \
-    the repo keyed by project PATH, so a new worktree path already gets its \
-    own env -- just run `poetry install` in the worktree (reuses the wheel \
-    cache; no full re-download). If `virtualenvs.in-project=true`, add \
-    `.venv/` to `.workdirignore` and `poetry install` in the worktree.
-- Recreation reuses package caches (uv/pip/poetry wheel cache), so even \
-  multi-GB deps like torch do NOT fully re-download.
-
-Auto-COW hook: if the thin-worktree plugin is installed, a raw \
-`git worktree add` is automatically COW-populated (guarded: only on a \
-reflink-capable FS, idempotent). You can still call `populate_worktree` \
-explicitly for a worktree made outside that flow.
+venvs[] in report:
+- uv_relocatable -> fine, nothing to do.
+- uv / stdlib (warning set) -> site-packages (incl. torch) import fine; only \
+  activate/pip/console-scripts hold old path. Use `<venv>/bin/python -m X` \
+  or `uv run` as-is. Clean recreate is DESTRUCTIVE/SLOW -> ASK USER FIRST, \
+  then: uv `uv venv --relocatable .venv && uv sync`; stdlib add `.venv/` to \
+  .workdirignore + recreate; poetry `poetry install` in worktree. Caches \
+  reused (torch not re-downloaded).
 
 Tools: create_worktree, populate_worktree, list_worktrees, worktree_status, \
-promote, remove_worktree.";
+promote, remove_worktree. Raw `git worktree add` auto-COW'd by the plugin \
+hook when installed (guarded, idempotent).";
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {

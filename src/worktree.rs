@@ -61,25 +61,21 @@ fn abs(path: &Path) -> Result<PathBuf> {
     }
 }
 
-fn ensure_outside_repo(root: &Path, worktree: &Path) -> Result<()> {
-    let root_c = root.canonicalize()?;
-    let parent = worktree.parent().unwrap_or(worktree);
-    let parent_c = parent
-        .canonicalize()
-        .unwrap_or_else(|_| parent.to_path_buf());
-    let candidate = parent_c.join(worktree.file_name().unwrap_or_default());
-    if candidate.starts_with(&root_c) {
-        return Err(Error::WorktreeInsideRepo(candidate));
-    }
-    Ok(())
-}
-
 fn default_worktree_path(root: &Path, branch: &str) -> PathBuf {
     let name = root
         .file_name()
         .map_or_else(|| "repo".to_string(), |n| n.to_string_lossy().into_owned());
     let parent = root.parent().unwrap_or(root);
     parent.join(format!("{name}-{}", sanitize_branch(branch)))
+}
+
+fn canon(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// True if either path is the other, or contains it (component-wise).
+fn overlaps(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
 }
 
 /// COW-clone every non-git file from `root` into an already-existing
@@ -92,8 +88,20 @@ fn populate_inner(root: &Path, worktree: &Path) -> Result<PopulateReport> {
     let entries = git::non_git_entries(root)?;
     let ignore = Ignore::load(root);
     let workdirignore_applied = !ignore.is_empty();
+    // When the worktree lives INSIDE the main tree (e.g. Claude Code's
+    // .claude/worktrees/<slug>) the worktree dir and its parent show up as
+    // non-git entries; cloning them would copy the worktree into itself.
+    // `root` is canonicalized ONCE here; per-entry paths are joined onto it
+    // lexically (no per-entry canonicalize syscall on big node_modules).
+    let root_c = canon(root);
+    let wt_c = canon(worktree);
     let mut stats = CloneStats::default();
     for entry in &entries {
+        let native = git::rel_to_native(&entry.rel);
+        if overlaps(&root_c.join(&native), &wt_c) {
+            stats.excluded += 1;
+            continue;
+        }
         clone_entry(root, worktree, &entry.rel, &ignore, &mut stats)?;
     }
 
@@ -133,9 +141,22 @@ pub fn create(
         Some(p) => abs(p)?,
         None => default_worktree_path(&root, branch),
     };
-    ensure_outside_repo(&root, &worktree)?;
+    if canon(&worktree) == canon(&root) {
+        return Err(Error::WorktreeInsideRepo(worktree));
+    }
 
-    git::worktree_add(&root, &worktree, branch, base)?;
+    // Idempotent: if the path is already a registered worktree or an
+    // existing git worktree dir, don't re-`git worktree add` (which would
+    // error) — just COW-fill it. Covers double create_worktree calls and
+    // creating on top of an existing/Claude-Code-made worktree.
+    let wt_c = canon(&worktree);
+    let registered = git::worktree_list(&root)?
+        .iter()
+        .any(|w| canon(&w.path) == wt_c);
+    let already = registered || worktree.join(".git").exists();
+    if !already {
+        git::worktree_add(&root, &worktree, branch, base)?;
+    }
     let populate = populate_inner(&root, &worktree)?;
 
     Ok(CreateReport {
@@ -148,8 +169,7 @@ pub fn create(
 fn file_index(root: &Path) -> Result<BTreeMap<String, (u64, i64)>> {
     let mut index = BTreeMap::new();
     for entry in git::non_git_entries(root)? {
-        let native: PathBuf = entry.rel.split('/').collect();
-        let abs_path = root.join(&native);
+        let abs_path = root.join(git::rel_to_native(&entry.rel));
         if entry.is_dir {
             walk_into_index(&abs_path, &entry.rel, &mut index)?;
         } else if let Ok(meta) = abs_path.symlink_metadata() {

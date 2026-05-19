@@ -57,8 +57,9 @@ fn wildcard(p: &[u8], t: &[u8]) -> bool {
 
 impl Pattern {
     fn parse(raw: &str) -> Option<Pattern> {
-        let line = raw.trim_end_matches(['\r', '\n']);
-        let line = line.strip_suffix(' ').map_or(line, |_| line.trim_end());
+        // gitignore/.dockerignore: trailing whitespace is not significant
+        // (escaped `\ ` is unsupported — rare, and not worth the complexity).
+        let line = raw.trim_end();
         if line.is_empty() || line.starts_with('#') {
             return None;
         }

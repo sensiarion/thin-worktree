@@ -45,21 +45,27 @@ Wires up:
   no-op otherwise (never breaks the command).
 
 The hooks run the `thin-worktree` binary directly (multiplatform — no
-shell/python). **Add `~/.mcp-bin/bin` to your `PATH`** so they resolve it:
+shell/python), via the **exact versioned mcp-bin cache path**:
+
+```
+$HOME/.mcp-bin/sensiarion-thin-worktree/v<version>/thin-worktree
+```
+
+so a hook always runs the binary matching the pinned plugin version (never a
+drifting `latest`). `cargo xtask bump` rewrites this path in lockstep with
+the crate version — **on a version update this path moves with it**, so the
+binary must be cached for that version (it is, after the MCP server launches
+once for the pinned tag). No `PATH` setup needed for hooks.
+
+Optionally add `~/.mcp-bin/bin` to `PATH` to use `thin-worktree` as a normal
+CLI (mcp-bin symlinks the newest cached version there):
 
 ```sh
-# bash/zsh — add to ~/.zshrc or ~/.bashrc
-export PATH="$HOME/.mcp-bin/bin:$PATH"
+export PATH="$HOME/.mcp-bin/bin:$PATH"          # ~/.zshrc / ~/.bashrc
 ```
-
 ```powershell
-# Windows PowerShell profile
-$env:Path = "$HOME\.mcp-bin\bin;$env:Path"
+$env:Path = "$HOME\.mcp-bin\bin;$env:Path"      # $PROFILE
 ```
-
-mcp-bin keeps `~/.mcp-bin/bin/<name>` symlinked to the newest cached version
-of each server binary, so once any session has launched the MCP server the
-hooks find `thin-worktree` there.
 
 ### Plain MCP client (Cursor, etc.)
 

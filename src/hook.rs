@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::worktree;
+use crate::{git, worktree};
 
 /// Injected as SessionStart context so the agent knows the capability exists.
 pub const SESSION_START: &str = "\
@@ -41,6 +41,31 @@ Python venvs (see `venvs[]` in create/populate report):
   (uv `--relocatable` + `uv sync`, or `.workdirignore` + recreate; caches
   reused so heavy deps don't fully re-download).";
 
+/// SessionStart entry point. Claude Code starts a session INSIDE the new
+/// worktree (CLI `--worktree`, EnterWorktree, desktop parallel sessions),
+/// and it creates the worktree itself — never via the Bash tool, so the
+/// PostToolUse auto-COW never sees it. Here we detect "this session is in a
+/// linked worktree" and idempotently COW-fill it from the main tree (a
+/// no-op if already filled / not reflink-capable). Always returns the
+/// awareness context to print.
+pub fn session_start() -> String {
+    let Ok(cwd) = std::env::current_dir() else {
+        return SESSION_START.to_string();
+    };
+    let Some(main) = git::linked_worktree_main(&cwd) else {
+        return SESSION_START.to_string();
+    };
+    match worktree::populate(&main, &cwd) {
+        Ok(r) => format!(
+            "{SESSION_START}\n\n[thin-worktree] auto-COW into this worktree: \
+             {} non-git entries, {} files (run `worktree_status` to see \
+             non-git changes; `venvs` field flags non-relocatable venvs).",
+            r.non_git_entries, r.stats.files
+        ),
+        Err(_) => SESSION_START.to_string(),
+    }
+}
+
 /// Minimal POSIX-ish word split: handles spaces, single/double quotes and
 /// backslash escapes — enough to recover the args of a `git worktree add`
 /// command line. Returns `None` on an unterminated quote.
@@ -59,30 +84,34 @@ fn split_command(input: &str) -> Option<Vec<String>> {
             }
             '\'' => {
                 has = true;
+                let mut closed = false;
                 for q in chars.by_ref() {
                     if q == '\'' {
+                        closed = true;
                         break;
                     }
                     cur.push(q);
                 }
+                if !closed {
+                    return None; // unterminated single quote
+                }
             }
             '"' => {
                 has = true;
+                let mut closed = false;
                 while let Some(q) = chars.next() {
-                    match q {
-                        '"' => break,
-                        '\\' => {
-                            if let Some(&n) = chars.peek() {
-                                if matches!(n, '"' | '\\' | '$' | '`') {
-                                    cur.push(n);
-                                    chars.next();
-                                    continue;
-                                }
-                            }
-                            cur.push('\\');
-                        }
-                        _ => cur.push(q),
+                    if q == '"' {
+                        closed = true;
+                        break;
                     }
+                    if q == '\\' && chars.peek().is_some_and(|&n| matches!(n, '"' | '\\' | '$' | '`')) {
+                        cur.push(chars.next().expect("peeked"));
+                        continue;
+                    }
+                    cur.push(q);
+                }
+                if !closed {
+                    return None; // unterminated double quote
                 }
             }
             '\\' => {
@@ -156,6 +185,11 @@ fn resolve(base: &Path, p: &str) -> PathBuf {
 pub fn auto_cow(mut reader: impl Read) -> Option<String> {
     let mut buf = String::new();
     reader.read_to_string(&mut buf).ok()?;
+    // Runs after EVERY Bash tool call; only a `git worktree add` is relevant.
+    // Cheap substring bail before the full JSON parse + tokenize.
+    if !buf.contains("worktree") {
+        return None;
+    }
     let v: serde_json::Value = serde_json::from_str(&buf).ok()?;
 
     if v.get("tool_name").and_then(|x| x.as_str()) != Some("Bash") {
@@ -218,6 +252,11 @@ mod tests {
                 split_command("git worktree add \"my wt\"").unwrap(),
                 vec!["git", "worktree", "add", "my wt"]
             );
+        }
+
+        #[test]
+        fn none_on_unterminated_quote() {
+            assert!(split_command("git worktree add \"oops").is_none());
         }
     }
 

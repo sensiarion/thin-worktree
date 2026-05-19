@@ -13,8 +13,16 @@
   paths that break when relocated (non-relocatable `.venv/`, sockets, …).
 - Python venv detection: `venvs[]` in the report flags uv-relocatable vs
   non-relocatable scaffolding with permission-gated recreate guidance.
-- Claude Code plugin: bundled MCP server, SessionStart awareness hook, and a
-  guarded auto-COW hook on raw `git worktree add` (both implemented in the
-  binary — no shell/python; works on macOS, Linux, Windows).
+- `create_worktree` is idempotent: a second call on the same path, or
+  creating on top of an existing/Claude-Code-made worktree (incl. inside
+  `.claude/worktrees/`), just COW-fills it instead of erroring; existing
+  branches are attached, not recreated. The worktree path is self-excluded
+  from the clone set so an inside-repo worktree never recurses.
+- Claude Code plugin: bundled MCP server + two in-binary hooks (no
+  shell/python; macOS/Linux/Windows). SessionStart also auto-COW-fills the
+  worktree when the session starts inside one (Claude Code creates worktrees
+  internally, not via Bash); PostToolUse covers raw `git worktree add`
+  (Cursor/manual). Hooks invoke the exact versioned mcp-bin cache path so
+  they never run a drifting `latest`; `cargo xtask bump` keeps it in lockstep.
 - Shipped via [mcp-bin](https://github.com/sensiarion/mcp-bin); prebuilt
   binaries for macOS arm64, Linux x86_64/arm64, Windows x86_64 (cargo-dist).

@@ -42,6 +42,6 @@ pub enum Error {
     #[error("path not found in worktree: {0}")]
     PathNotFound(String),
 
-    #[error("worktree path {0} is inside the repository; choose a path outside the main working tree")]
+    #[error("worktree path {0} is the main working tree itself; pick a different path")]
     WorktreeInsideRepo(PathBuf),
 }

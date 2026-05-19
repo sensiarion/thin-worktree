@@ -34,6 +34,22 @@ fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
+/// `git -C <root> <args>` for its exit status only (no output capture).
+/// Err only if git can't be spawned; a non-zero exit is `Ok(false)`.
+fn run_status(root: &Path, args: &[&str]) -> Result<bool> {
+    Ok(Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .status()?
+        .success())
+}
+
+/// Repo-relative POSIX path (as stored in [`Entry::rel`]) to a native path.
+pub fn rel_to_native(rel: &str) -> PathBuf {
+    rel.split('/').collect()
+}
+
 /// Resolve the main working-tree root for any directory inside a repo.
 pub fn repo_root(dir: &Path) -> Result<PathBuf> {
     let out = Command::new("git")
@@ -52,12 +68,19 @@ fn path_arg(p: &Path) -> Result<&str> {
         .ok_or_else(|| Error::InvalidPath(p.display().to_string()))
 }
 
-/// `git worktree add -b <branch> <path> [<base>]`.
+/// `git worktree add` — `-b <branch> [<base>]` for a new branch, or attach an
+/// existing `<branch>` (no `-b`, base ignored: a branch already has a tip).
 pub fn worktree_add(root: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<()> {
     let path = path_arg(path)?;
-    let mut args = vec!["worktree", "add", "-b", branch, path];
-    if let Some(base) = base {
-        args.push(base);
+    let mut args = vec!["worktree", "add"];
+    if branch_exists(root, branch)? {
+        args.push(path);
+        args.push(branch);
+    } else {
+        args.extend(["-b", branch, path]);
+        if let Some(base) = base {
+            args.push(base);
+        }
     }
     run(root, &args)?;
     Ok(())
@@ -103,6 +126,40 @@ pub fn worktree_list(root: &Path) -> Result<Vec<Worktree>> {
         worktrees.push(w);
     }
     Ok(worktrees)
+}
+
+/// The MAIN working tree (first `git worktree list` entry), resolved from
+/// anywhere in the repo — including a linked worktree, where
+/// `rev-parse --show-toplevel` would point at the worktree itself.
+pub fn main_worktree(dir: &Path) -> Result<PathBuf> {
+    let out = run(dir, &["worktree", "list", "--porcelain"])
+        .map_err(|_| Error::NotAGitRepo(dir.to_path_buf()))?;
+    String::from_utf8_lossy(&out)
+        .lines()
+        .find_map(|l| l.strip_prefix("worktree ").map(PathBuf::from))
+        .ok_or_else(|| Error::NotAGitRepo(dir.to_path_buf()))
+}
+
+/// If `dir` is in a LINKED worktree, return the MAIN tree path (resolved
+/// once so callers don't re-spawn git). `None` for the main tree or on any
+/// git error — callers (the SessionStart hook) degrade gracefully.
+pub fn linked_worktree_main(dir: &Path) -> Option<PathBuf> {
+    let top = repo_root(dir).ok()?.canonicalize().ok()?;
+    let main = main_worktree(dir).ok()?;
+    (top != main.canonicalize().ok()?).then_some(main)
+}
+
+/// True if `branch` exists as a local ref in `root`.
+pub fn branch_exists(root: &Path, branch: &str) -> Result<bool> {
+    run_status(
+        root,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
 }
 
 fn collect_zero_terminated(bytes: &[u8], is_dir: bool, out: &mut Vec<Entry>) {
@@ -159,10 +216,5 @@ pub fn non_git_entries(root: &Path) -> Result<Vec<Entry>> {
 
 /// True if `rel` is tracked in the index at `root`.
 pub fn is_tracked(root: &Path, rel: &str) -> Result<bool> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "--error-unmatch", "--", rel])
-        .output()?;
-    Ok(out.status.success())
+    run_status(root, &["ls-files", "--error-unmatch", "--", rel])
 }

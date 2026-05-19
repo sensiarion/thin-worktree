@@ -114,6 +114,44 @@ mod create {
 
         assert!(matches!(err, Error::NotAGitRepo(_)), "got {err:?}");
     }
+
+    #[test]
+    fn second_create_same_path_is_idempotent() {
+        let fx = setup();
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        let again = worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path));
+
+        assert!(again.is_ok(), "re-create must not error: {again:?}");
+        assert!(fx.worktree_path.join(".env").is_file());
+    }
+
+    #[test]
+    fn create_on_top_of_raw_worktree_just_populates() {
+        let fx = setup();
+        let wt = fx.worktree_path.to_str().unwrap();
+        git(&fx.repo, &["worktree", "add", "-b", "feature", wt]);
+
+        // No -b retry, no "already exists" error — just COW-fills it.
+        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+
+        assert!(fx.worktree_path.join(".env").is_file());
+    }
+
+    #[test]
+    fn worktree_inside_repo_does_not_recurse() {
+        let fx = setup();
+        // Claude Code style: .claude/worktrees/<slug> inside the main tree.
+        let inside = fx.repo.join(".claude/worktrees/wt");
+
+        worktree::create(&fx.repo, "feature", None, Some(&inside)).unwrap();
+
+        assert!(inside.join(".env").is_file(), "non-git files cloned");
+        assert!(
+            !inside.join(".claude/worktrees/wt").exists(),
+            "must not clone the worktree into itself"
+        );
+    }
 }
 
 mod cow_isolation {

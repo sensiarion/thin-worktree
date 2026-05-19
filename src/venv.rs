@@ -26,39 +26,29 @@ pub struct VenvInfo {
     pub warning: Option<String>,
 }
 
-fn cfg_has(cfg: &str, key: &str, value: &str) -> bool {
-    cfg.lines().any(|line| {
-        let mut parts = line.splitn(2, '=');
-        let k = parts.next().map(str::trim).unwrap_or_default();
-        let v = parts.next().map(str::trim).unwrap_or_default();
-        k == key && v.eq_ignore_ascii_case(value)
+/// Value of `key = <value>` in a `pyvenv.cfg`, trimmed; `None` if absent.
+fn cfg_get<'a>(cfg: &'a str, key: &str) -> Option<&'a str> {
+    cfg.lines().find_map(|line| {
+        let (k, v) = line.split_once('=')?;
+        (k.trim() == key).then(|| v.trim())
     })
 }
 
-fn cfg_has_key(cfg: &str, key: &str) -> bool {
-    cfg.lines()
-        .any(|line| line.split('=').next().map(str::trim) == Some(key))
-}
+const UV_WARN: &str = "uv venv: site-packages (incl. torch) import fine; \
+activate/console-scripts hold old path. Use `uv run`/`<venv>/bin/python -m X` \
+as-is. Clean fix (ASK USER FIRST): `uv venv --relocatable .venv && uv sync`.";
 
-const UV_WARN: &str = "uv venv: site-packages (incl. heavy deps like torch) \
-are reflinked and import fine, but `activate` and `bin/` console scripts \
-still point at the ORIGINAL path. Works as-is via `uv run` / \
-`<venv>/bin/python -m <tool>`. For a clean fix, ASK THE USER FIRST, then in \
-the worktree: `uv venv --relocatable .venv && uv sync` (caches reused, no \
-full re-download).";
-
-const STDLIB_WARN: &str = "venv is not relocatable: site-packages are \
-reflinked and `<venv>/bin/python -m pip` works, but `activate`, `pip`, and \
-console scripts still point at the ORIGINAL path. Works as-is via \
-`<venv>/bin/python -m <tool>`. For a clean fix, ASK THE USER FIRST, then add \
-`.venv/` to `.workdirignore` and recreate in the worktree (uv \
-`uv venv --relocatable && uv sync`, or `python3 -m venv` + pip, or \
-`poetry install`); package caches are reused.";
+const STDLIB_WARN: &str = "venv not relocatable: site-packages import fine \
+via `<venv>/bin/python -m X`; activate/pip/scripts hold old path. Clean fix \
+(ASK USER FIRST): add `.venv/` to .workdirignore + recreate (uv \
+`uv venv --relocatable && uv sync` / `python3 -m venv`+pip / `poetry \
+install`); caches reused.";
 
 fn classify(venv_dir: &Path, rel: &str) -> VenvInfo {
     let cfg = fs::read_to_string(venv_dir.join("pyvenv.cfg")).unwrap_or_default();
-    let is_uv = cfg_has_key(&cfg, "uv");
-    let relocatable = cfg_has(&cfg, "relocatable", "true");
+    let is_uv = cfg_get(&cfg, "uv").is_some();
+    let relocatable = cfg_get(&cfg, "relocatable")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
 
     let (manager, warning) = if relocatable {
         (VenvManager::UvRelocatable, None)
@@ -85,8 +75,7 @@ pub fn scan(worktree: &Path, entries: &[Entry]) -> Vec<VenvInfo> {
         if !entry.is_dir {
             continue;
         }
-        let native: std::path::PathBuf = entry.rel.split('/').collect();
-        let dir = worktree.join(&native);
+        let dir = worktree.join(crate::git::rel_to_native(&entry.rel));
         if dir.join("pyvenv.cfg").is_file() {
             venvs.push(classify(&dir, &entry.rel));
         }

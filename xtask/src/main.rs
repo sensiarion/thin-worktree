@@ -50,6 +50,15 @@ fn bump(new: &str) -> Result<()> {
             format!("sensiarion/thin-worktree@v{new}"),
             true,
         ),
+        // Versioned binary path the plugin hooks invoke (mcp-bin cache
+        // layout: ~/.mcp-bin/<owner>-<repo>/<tag>/<binary>). Must track the
+        // crate version or the hooks would run a stale binary.
+        (
+            ".claude-plugin/plugin.json",
+            format!("sensiarion-thin-worktree/v{old}/thin-worktree"),
+            format!("sensiarion-thin-worktree/v{new}/thin-worktree"),
+            true,
+        ),
         (
             ".mcp.json",
             format!("sensiarion/thin-worktree@v{old}"),
@@ -92,9 +101,9 @@ fn bump(new: &str) -> Result<()> {
 
     println!(
         "bumped {old} -> {new} (Cargo.toml + plugin.json version + pinned \
-         mcp-bin tag; MCP handshake follows CARGO_PKG_VERSION).\nnext: \
-         CHANGELOG.md entry, `cargo build` (lock), commit, \
-         `git tag -a v{new} -m v{new}`, push --follow-tags"
+         mcp-bin tag + versioned hook binary path; MCP handshake follows \
+         CARGO_PKG_VERSION).\nnext: CHANGELOG.md entry, `cargo build` \
+         (lock), commit, `git tag -a v{new} -m v{new}`, push --follow-tags"
     );
     Ok(())
 }

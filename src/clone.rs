@@ -56,10 +56,12 @@ fn reflink_file(src: &Path, dst: &Path, stats: &mut CloneStats) -> Result<()> {
         path: src.to_path_buf(),
         source,
     })?;
-    let len = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-    fs::set_permissions(dst, fs::symlink_metadata(src)?.permissions())?;
+    // One stat for both size and mode (src is a regular file here —
+    // symlinks go through clone_symlink).
+    let meta = fs::symlink_metadata(src)?;
+    fs::set_permissions(dst, meta.permissions())?;
     stats.files += 1;
-    stats.bytes += len;
+    stats.bytes += meta.len();
     Ok(())
 }
 
@@ -133,7 +135,7 @@ pub fn clone_entry(
     ignore: &Ignore,
     stats: &mut CloneStats,
 ) -> Result<()> {
-    let native: std::path::PathBuf = rel.split('/').collect();
+    let native = crate::git::rel_to_native(rel);
     let src = src_root.join(&native);
     let dst = dst_root.join(&native);
     let meta = src

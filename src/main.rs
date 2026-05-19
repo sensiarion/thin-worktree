@@ -132,7 +132,7 @@ fn run_cli(command: Command) -> Result<()> {
             print_json(&serde_json::json!({ "removed": true }))
         }
         Command::Hook(HookCmd::SessionStart) => {
-            println!("{}", hook::SESSION_START);
+            println!("{}", hook::session_start());
             Ok(())
         }
         Command::Hook(HookCmd::AutoCow) => {
