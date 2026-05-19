@@ -192,6 +192,37 @@ mod promote {
     }
 }
 
+mod populate {
+    use super::*;
+
+    #[test]
+    fn cow_populates_a_worktree_created_by_raw_git() {
+        let fx = setup();
+        let wt = fx.worktree_path.to_str().unwrap();
+        git(&fx.repo, &["worktree", "add", "-b", "feature", wt]);
+
+        worktree::populate(&fx.repo, &fx.worktree_path).expect("populate");
+
+        assert_eq!(
+            fs::read_to_string(fx.worktree_path.join(".env")).unwrap(),
+            "SECRET=1\n",
+            "populate must COW non-git files into an externally-created worktree"
+        );
+    }
+
+    #[test]
+    fn populate_is_idempotent() {
+        let fx = setup();
+        let wt = fx.worktree_path.to_str().unwrap();
+        git(&fx.repo, &["worktree", "add", "-b", "feature", wt]);
+
+        worktree::populate(&fx.repo, &fx.worktree_path).unwrap();
+        let second = worktree::populate(&fx.repo, &fx.worktree_path);
+
+        assert!(second.is_ok(), "re-running populate must not error: {second:?}");
+    }
+}
+
 mod workdirignore {
     use super::*;
 
@@ -229,7 +260,7 @@ mod workdirignore {
         let report =
             worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
 
-        assert!(report.workdirignore_applied && report.stats.excluded >= 1);
+        assert!(report.populate.workdirignore_applied && report.populate.stats.excluded >= 1);
     }
 }
 
@@ -255,6 +286,7 @@ mod venvs {
             worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
 
         let venv = report
+            .populate
             .venvs
             .iter()
             .find(|v| v.path == ".venv")

@@ -40,16 +40,20 @@ fn cfg_has_key(cfg: &str, key: &str) -> bool {
         .any(|line| line.split('=').next().map(str::trim) == Some(key))
 }
 
-const UV_WARN: &str = "uv venv: site-packages (incl. torch etc.) are reflinked \
-and import fine, but `activate` and `bin/` console scripts still point at the \
-ORIGINAL path. Use `uv run` / `<venv>/bin/python -m <tool>` here, or recreate \
-the venv with `uv venv --relocatable` for path-independent scaffolding.";
+const UV_WARN: &str = "uv venv: site-packages (incl. heavy deps like torch) \
+are reflinked and import fine, but `activate` and `bin/` console scripts \
+still point at the ORIGINAL path. Works as-is via `uv run` / \
+`<venv>/bin/python -m <tool>`. For a clean fix, ASK THE USER FIRST, then in \
+the worktree: `uv venv --relocatable .venv && uv sync` (caches reused, no \
+full re-download).";
 
-const STDLIB_WARN: &str = "venv is not relocatable: site-packages are reflinked \
-and `<venv>/bin/python` + `python -m pip` work, but `activate`, `pip`, and \
-console scripts still point at the ORIGINAL path. Use \
-`<venv>/bin/python -m <tool>` here, or recreate the venv, or switch to \
-`uv venv --relocatable`.";
+const STDLIB_WARN: &str = "venv is not relocatable: site-packages are \
+reflinked and `<venv>/bin/python -m pip` works, but `activate`, `pip`, and \
+console scripts still point at the ORIGINAL path. Works as-is via \
+`<venv>/bin/python -m <tool>`. For a clean fix, ASK THE USER FIRST, then add \
+`.venv/` to `.workdirignore` and recreate in the worktree (uv \
+`uv venv --relocatable && uv sync`, or `python3 -m venv` + pip, or \
+`poetry install`); package caches are reused.";
 
 fn classify(venv_dir: &Path, rel: &str) -> VenvInfo {
     let cfg = fs::read_to_string(venv_dir.join("pyvenv.cfg")).unwrap_or_default();

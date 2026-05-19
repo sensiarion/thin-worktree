@@ -30,6 +30,13 @@ enum Command {
         #[arg(long)]
         repo: Option<PathBuf>,
     },
+    /// COW-clone non-git files into an EXISTING worktree (idempotent).
+    Populate {
+        #[arg(long)]
+        worktree: PathBuf,
+        #[arg(long)]
+        repo: Option<PathBuf>,
+    },
     /// List worktrees.
     List {
         #[arg(long)]
@@ -92,6 +99,9 @@ fn run_cli(command: Command) -> Result<()> {
             let repo = repo.unwrap_or_else(cwd);
             let report = worktree::create(&repo, &branch, base.as_deref(), path.as_deref())?;
             print_json(&report)
+        }
+        Command::Populate { worktree: wt, repo } => {
+            print_json(&worktree::populate(&repo.unwrap_or_else(cwd), &wt)?)
         }
         Command::List { repo } => print_json(&worktree::list(&repo.unwrap_or_else(cwd))?),
         Command::Status { worktree: wt, repo } => {

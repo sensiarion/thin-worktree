@@ -1,0 +1,13 @@
+{
+  "name": "thin-worktree",
+  "owner": {
+    "name": "izertmi"
+  },
+  "plugins": [
+    {
+      "name": "thin-worktree",
+      "source": ".",
+      "description": "COW-cloning git worktrees + MCP server + auto-COW hook on `git worktree add`."
+    }
+  ]
+}

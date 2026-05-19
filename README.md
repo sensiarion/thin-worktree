@@ -35,11 +35,38 @@ claude mcp add thin-worktree -- thin-worktree
 (Run the command from inside the repo you want to manage, or pass `repo` to
 each tool. The server's working directory is the default repo.)
 
+## Install as a Claude Code plugin (recommended)
+
+The repo *is* a Claude Code plugin: it bundles the MCP server plus two hooks.
+
+```sh
+cargo install --path .          # puts `thin-worktree` on PATH (hooks need it)
+```
+
+Then in Claude Code:
+
+```
+/plugin marketplace add /path/to/thin-worktree
+/plugin install thin-worktree
+```
+
+This wires up:
+- the **`thin-worktree` MCP server** (tools below),
+- a **SessionStart** hook that tells the agent the capability exists and how
+  to use it (no need to prompt it),
+- a **PostToolUse** guarded **auto-COW** hook: a raw `git worktree add` is
+  automatically COW-populated — only on a reflink-capable FS, idempotent,
+  silent no-op otherwise (never breaks the command).
+
+Cursor / other MCP clients: register the server directly —
+`{"command":"thin-worktree"}` — hooks are Claude Code-specific.
+
 ## MCP tools
 
 | Tool | Purpose |
 |------|---------|
 | `create_worktree` | `git worktree add` + COW-clone all non-git files into it. |
+| `populate_worktree` | COW-clone non-git files into an *existing* worktree (idempotent). |
 | `list_worktrees` | List worktrees (path, branch, HEAD). |
 | `worktree_status` | Non-git delta (added/modified/deleted) vs the main tree. |
 | `promote` | COW-copy chosen changed non-git files back to the main tree. Rejects git-tracked paths. |

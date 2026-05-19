@@ -11,10 +11,8 @@ use crate::venv::{self, VenvInfo};
 const LIST_CAP: usize = 500;
 
 #[derive(Debug, serde::Serialize)]
-pub struct CreateReport {
+pub struct PopulateReport {
     pub worktree: PathBuf,
-    pub branch: String,
-    pub base: Option<String>,
     pub non_git_entries: usize,
     pub stats: CloneStats,
     /// Always true on success: contents are reflinked, not full-copied.
@@ -26,6 +24,14 @@ pub struct CreateReport {
     /// warnings (non-relocatable venvs keep the original absolute path in
     /// `activate`/console scripts).
     pub venvs: Vec<VenvInfo>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct CreateReport {
+    pub branch: String,
+    pub base: Option<String>,
+    #[serde(flatten)]
+    pub populate: PopulateReport,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -76,6 +82,43 @@ fn default_worktree_path(root: &Path, branch: &str) -> PathBuf {
     parent.join(format!("{name}-{}", sanitize_branch(branch)))
 }
 
+/// COW-clone every non-git file from `root` into an already-existing
+/// `worktree`. Probes reflink support up front and hard-fails rather than
+/// ever doing a full copy. Idempotent: re-running re-reflinks in place, so
+/// it is safe to call from a post-`git worktree add` hook.
+fn populate_inner(root: &Path, worktree: &Path) -> Result<PopulateReport> {
+    probe_reflink(worktree)?;
+
+    let entries = git::non_git_entries(root)?;
+    let ignore = Ignore::load(root);
+    let workdirignore_applied = !ignore.is_empty();
+    let mut stats = CloneStats::default();
+    for entry in &entries {
+        clone_entry(root, worktree, &entry.rel, &ignore, &mut stats)?;
+    }
+
+    let venvs = venv::scan(worktree, &entries);
+
+    Ok(PopulateReport {
+        worktree: worktree.to_path_buf(),
+        non_git_entries: entries.len(),
+        stats,
+        copy_on_write: true,
+        workdirignore_applied,
+        venvs,
+    })
+}
+
+/// COW-populate an existing worktree (e.g. one created by a raw
+/// `git worktree add`). Used by the CLI `populate` and the auto-COW hook.
+pub fn populate(repo_dir: &Path, worktree: &Path) -> Result<PopulateReport> {
+    let root = git::repo_root(repo_dir)?;
+    if !worktree.is_dir() {
+        return Err(Error::PathNotFound(worktree.display().to_string()));
+    }
+    populate_inner(&root, worktree)
+}
+
 /// Create a worktree, then COW-clone every non-git file into it.
 /// Probes reflink support up front and hard-fails (leaving the bare git
 /// worktree for `remove_worktree`) rather than ever doing a full copy.
@@ -93,27 +136,12 @@ pub fn create(
     ensure_outside_repo(&root, &worktree)?;
 
     git::worktree_add(&root, &worktree, branch, base)?;
-    probe_reflink(&worktree)?;
-
-    let entries = git::non_git_entries(&root)?;
-    let ignore = Ignore::load(&root);
-    let workdirignore_applied = !ignore.is_empty();
-    let mut stats = CloneStats::default();
-    for entry in &entries {
-        clone_entry(&root, &worktree, &entry.rel, &ignore, &mut stats)?;
-    }
-
-    let venvs = venv::scan(&worktree, &entries);
+    let populate = populate_inner(&root, &worktree)?;
 
     Ok(CreateReport {
-        worktree,
         branch: branch.to_string(),
         base: base.map(str::to_string),
-        non_git_entries: entries.len(),
-        stats,
-        copy_on_write: true,
-        workdirignore_applied,
-        venvs,
+        populate,
     })
 }
 

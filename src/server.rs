@@ -43,8 +43,35 @@ Excluding paths that break when relocated:
   `stats.excluded` (count skipped). Prefer this over letting a broken venv \
   or socket get cloned.
 
-Tools: create_worktree, list_worktrees, worktree_status, promote, \
-remove_worktree.";
+Handling a non-relocatable venv (create/populate report `venvs[]`):
+- `manager: uv_relocatable` -> nothing to do, it just works.
+- `manager: uv` or `stdlib` (warning set) -> the cloned venv's site-packages \
+  (incl. heavy deps like torch) are fine and import correctly, but \
+  `activate`, `pip`, console scripts point at the ORIGINAL path. Either keep \
+  using `<venv>/bin/python -m <tool>` / `uv run`, OR recreate it properly. \
+  RECREATING IS DESTRUCTIVE/SLOW: ALWAYS ASK THE USER FIRST. Only after the \
+  user agrees, in the worktree:
+  * uv project: `uv venv --relocatable .venv && uv sync` (or `uv pip install \
+    -r requirements.txt`). Re-add `.venv/` is unnecessary; relocatable is \
+    path-independent.
+  * stdlib/virtualenv: add `.venv/` to `.workdirignore` so it is not cloned, \
+    then `python3 -m venv .venv && .venv/bin/python -m pip install -r \
+    requirements.txt` (or `-e .`).
+  * poetry: poetry has no relocatable mode. Its default venv lives outside \
+    the repo keyed by project PATH, so a new worktree path already gets its \
+    own env -- just run `poetry install` in the worktree (reuses the wheel \
+    cache; no full re-download). If `virtualenvs.in-project=true`, add \
+    `.venv/` to `.workdirignore` and `poetry install` in the worktree.
+- Recreation reuses package caches (uv/pip/poetry wheel cache), so even \
+  multi-GB deps like torch do NOT fully re-download.
+
+Auto-COW hook: if the thin-worktree plugin is installed, a raw \
+`git worktree add` is automatically COW-populated (guarded: only on a \
+reflink-capable FS, idempotent). You can still call `populate_worktree` \
+explicitly for a worktree made outside that flow.
+
+Tools: create_worktree, populate_worktree, list_worktrees, worktree_status, \
+promote, remove_worktree.";
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
@@ -157,6 +184,23 @@ impl ThinWorktree {
                 &args.branch,
                 args.base.as_deref(),
                 args.path.as_deref().map(std::path::Path::new),
+            )
+        })
+        .await?;
+        ok_json(&report)
+    }
+
+    #[tool(
+        description = "COW-clone all non-git files into an EXISTING worktree (e.g. one made by a raw `git worktree add`). Idempotent. Reflink-only: hard-fails on non-COW filesystems."
+    )]
+    async fn populate_worktree(
+        &self,
+        Parameters(args): Parameters<WorktreeArg>,
+    ) -> Result<CallToolResult, McpError> {
+        let report = blocking(move || {
+            worktree::populate(
+                &resolve_repo(args.repo),
+                std::path::Path::new(&args.worktree),
             )
         })
         .await?;
