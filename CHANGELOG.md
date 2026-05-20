@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1
+
+- Faster session start: `linked_worktree_main` is now a single
+  `git rev-parse` call instead of two git invocations + canonicalize syscalls.
+- Faster populate: the two `git ls-files` invocations run concurrently;
+  the inside-repo overlap check is skipped entirely for sibling worktrees
+  (no per-entry path allocation in the common case).
+- Cheaper PostToolUse hook: the substring guard skips the JSON parse
+  unless the Bash command contains `worktree add` (was `worktree`).
+- Internal cleanups: tighter venv warnings, dedup'd test scaffolding,
+  no user-facing API or behavior change.
+
 ## 0.1.0
 
 - Initial release: `thin-worktree` MCP server + CLI.
