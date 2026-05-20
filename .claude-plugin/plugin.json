@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.mcp-bin/sensiarion-thin-worktree/v0.1.1/thin-worktree\" hook session-start",
+            "command": "\"$HOME/.mcp-bin/sensiarion-thin-worktree/v0.1.1/thin-worktree\" hook session-start 2>/dev/null || true",
             "timeout": 5,
             "statusMessage": "Loading thin-worktree context..."
           }
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.mcp-bin/sensiarion-thin-worktree/v0.1.1/thin-worktree\" hook auto-cow",
+            "command": "\"$HOME/.mcp-bin/sensiarion-thin-worktree/v0.1.1/thin-worktree\" hook auto-cow 2>/dev/null || true",
             "timeout": 60,
             "statusMessage": "thin-worktree auto-COW..."
           }

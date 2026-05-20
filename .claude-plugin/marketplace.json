@@ -1,13 +1,17 @@
 {
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "thin-worktree",
+  "description": "COW-cloning git worktrees with reflinks: node_modules, target, .env — no reinstall needed.",
   "owner": {
-    "name": "izertmi"
+    "name": "sensiarion",
+    "url": "https://github.com/sensiarion"
   },
   "plugins": [
     {
       "name": "thin-worktree",
-      "source": ".",
-      "description": "COW-cloning git worktrees + MCP server + auto-COW hook on `git worktree add`."
+      "description": "COW-cloning git worktrees + MCP server + auto-COW hook on `git worktree add`.",
+      "source": "./",
+      "category": "productivity"
     }
   ]
 }
