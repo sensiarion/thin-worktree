@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+- New bundled skill at `skills/thin-worktree/SKILL.md`. It triggers
+  the thin-worktree MCP tools whenever the user asks for a new
+  worktree / parallel branch / isolated workspace, and stays active
+  inside subagent contexts (Explore, general-purpose, Task) where
+  the SessionStart hook does not reach. No code or behavior change —
+  the MCP server and hooks are unchanged.
+
 ## 0.1.1
 
 - Faster session start: `linked_worktree_main` is now a single
