@@ -23,7 +23,7 @@ pub struct VenvInfo {
     pub manager: VenvManager,
     pub relocatable: bool,
     /// Set when the cloned venv has a stale absolute path baked in.
-    pub warning: Option<String>,
+    pub warning: Option<&'static str>,
 }
 
 /// Value of `key = <value>` in a `pyvenv.cfg`, trimmed; `None` if absent.
@@ -53,9 +53,9 @@ fn classify(venv_dir: &Path, rel: &str) -> VenvInfo {
     let (manager, warning) = if relocatable {
         (VenvManager::UvRelocatable, None)
     } else if is_uv {
-        (VenvManager::Uv, Some(UV_WARN.to_string()))
+        (VenvManager::Uv, Some(UV_WARN))
     } else {
-        (VenvManager::Stdlib, Some(STDLIB_WARN.to_string()))
+        (VenvManager::Stdlib, Some(STDLIB_WARN))
     };
 
     VenvInfo {

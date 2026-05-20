@@ -126,8 +126,7 @@ fn clone_tree(
 }
 
 /// COW-clone one repo-relative entry from `src_root` into `dst_root`.
-/// Files/dirs are reflinked; symlinks are recreated as symlinks. Used for
-/// both worktree creation and `promote` (just swap the roots).
+/// Files/dirs are reflinked; symlinks are recreated as symlinks.
 pub fn clone_entry(
     src_root: &Path,
     dst_root: &Path,

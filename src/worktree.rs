@@ -73,11 +73,6 @@ fn canon(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// True if either path is the other, or contains it (component-wise).
-fn overlaps(a: &Path, b: &Path) -> bool {
-    a.starts_with(b) || b.starts_with(a)
-}
-
 /// COW-clone every non-git file from `root` into an already-existing
 /// `worktree`. Probes reflink support up front and hard-fails rather than
 /// ever doing a full copy. Idempotent: re-running re-reflinks in place, so
@@ -89,18 +84,22 @@ fn populate_inner(root: &Path, worktree: &Path) -> Result<PopulateReport> {
     let ignore = Ignore::load(root);
     let workdirignore_applied = !ignore.is_empty();
     // When the worktree lives INSIDE the main tree (e.g. Claude Code's
-    // .claude/worktrees/<slug>) the worktree dir and its parent show up as
-    // non-git entries; cloning them would copy the worktree into itself.
-    // `root` is canonicalized ONCE here; per-entry paths are joined onto it
-    // lexically (no per-entry canonicalize syscall on big node_modules).
-    let root_c = canon(root);
-    let wt_c = canon(worktree);
+    // `.claude/worktrees/<slug>`) the worktree dir shows up as a non-git
+    // entry under root; cloning it would copy the worktree into itself.
+    // Resolve its repo-relative path ONCE and only run the overlap check in
+    // that case — the common sibling-worktree case skips it entirely.
+    let wt_rel_in_root: Option<PathBuf> = canon(worktree)
+        .strip_prefix(canon(root))
+        .ok()
+        .map(Path::to_path_buf);
     let mut stats = CloneStats::default();
     for entry in &entries {
-        let native = git::rel_to_native(&entry.rel);
-        if overlaps(&root_c.join(&native), &wt_c) {
-            stats.excluded += 1;
-            continue;
+        if let Some(wt_rel) = &wt_rel_in_root {
+            let native = git::rel_to_native(&entry.rel);
+            if native.starts_with(wt_rel) || wt_rel.starts_with(&native) {
+                stats.excluded += 1;
+                continue;
+            }
         }
         clone_entry(root, worktree, &entry.rel, &ignore, &mut stats)?;
     }
@@ -118,7 +117,7 @@ fn populate_inner(root: &Path, worktree: &Path) -> Result<PopulateReport> {
 }
 
 /// COW-populate an existing worktree (e.g. one created by a raw
-/// `git worktree add`). Used by the CLI `populate` and the auto-COW hook.
+/// `git worktree add`).
 pub fn populate(repo_dir: &Path, worktree: &Path) -> Result<PopulateReport> {
     let root = git::repo_root(repo_dir)?;
     if !worktree.is_dir() {

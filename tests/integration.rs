@@ -13,6 +13,13 @@ struct Fixture {
     worktree_path: PathBuf,
 }
 
+impl Fixture {
+    fn create_default(&self) -> worktree::CreateReport {
+        worktree::create(&self.repo, "feature", None, Some(&self.worktree_path))
+            .expect("create worktree")
+    }
+}
+
 fn git(repo: &Path, args: &[&str]) {
     let status = Command::new("git")
         .arg("-C")
@@ -59,8 +66,7 @@ mod create {
     fn clones_gitignored_files_into_new_worktree() {
         let fx = setup();
 
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path))
-            .expect("create worktree");
+        fx.create_default();
 
         assert_eq!(
             fs::read_to_string(fx.worktree_path.join(".env")).unwrap(),
@@ -73,7 +79,7 @@ mod create {
     fn clones_nested_gitignored_dir() {
         let fx = setup();
 
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         assert!(
             fx.worktree_path.join("node_modules/pkg/index.js").is_file(),
@@ -85,7 +91,7 @@ mod create {
     fn keeps_tracked_files_from_git_checkout() {
         let fx = setup();
 
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         assert_eq!(
             fs::read_to_string(fx.worktree_path.join("tracked.txt")).unwrap(),
@@ -97,7 +103,7 @@ mod create {
     fn does_not_copy_dot_git_directory() {
         let fx = setup();
 
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         // git worktrees use a `.git` FILE pointer, never a copied objects dir.
         assert!(
@@ -118,7 +124,7 @@ mod create {
     #[test]
     fn second_create_same_path_is_idempotent() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         let again = worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path));
 
@@ -133,7 +139,7 @@ mod create {
         git(&fx.repo, &["worktree", "add", "-b", "feature", wt]);
 
         // No -b retry, no "already exists" error — just COW-fills it.
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         assert!(fx.worktree_path.join(".env").is_file());
     }
@@ -160,7 +166,7 @@ mod cow_isolation {
     #[test]
     fn editing_worktree_clone_does_not_touch_main_tree() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         fs::write(fx.worktree_path.join(".env"), "SECRET=changed\n").unwrap();
 
@@ -178,7 +184,7 @@ mod status {
     #[test]
     fn reports_modified_non_git_file() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
         fs::write(fx.worktree_path.join(".env"), "SECRET=changed-bigger\n").unwrap();
 
         let report = worktree::status(&fx.repo, &fx.worktree_path).unwrap();
@@ -196,7 +202,7 @@ mod promote {
     #[test]
     fn copies_changed_non_git_file_back_to_main() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
         fs::write(fx.worktree_path.join(".env"), "SECRET=promoted\n").unwrap();
 
         worktree::promote(&fx.repo, &fx.worktree_path, &[".env".to_string()]).unwrap();
@@ -210,7 +216,7 @@ mod promote {
     #[test]
     fn rejects_git_tracked_path() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         let err = worktree::promote(&fx.repo, &fx.worktree_path, &["tracked.txt".to_string()])
             .unwrap_err();
@@ -221,7 +227,7 @@ mod promote {
     #[test]
     fn rejects_path_traversal() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         let err = worktree::promote(&fx.repo, &fx.worktree_path, &["../escape".to_string()])
             .unwrap_err();
@@ -269,7 +275,7 @@ mod workdirignore {
         let fx = setup();
         fs::write(fx.repo.join(".workdirignore"), "node_modules/\n").unwrap();
 
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         assert!(
             !fx.worktree_path.join("node_modules").exists(),
@@ -282,7 +288,7 @@ mod workdirignore {
         let fx = setup();
         fs::write(fx.repo.join(".workdirignore"), "node_modules/\n").unwrap();
 
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         assert!(
             fx.worktree_path.join(".env").is_file(),
@@ -295,8 +301,7 @@ mod workdirignore {
         let fx = setup();
         fs::write(fx.repo.join(".workdirignore"), "node_modules/\n").unwrap();
 
-        let report =
-            worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        let report = fx.create_default();
 
         assert!(report.populate.workdirignore_applied && report.populate.stats.excluded >= 1);
     }
@@ -320,8 +325,7 @@ mod venvs {
         }
         fs::write(fx.repo.join(".gitignore"), ".env\nnode_modules/\n.venv/\n").unwrap();
 
-        let report =
-            worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        let report = fx.create_default();
 
         let venv = report
             .populate
@@ -342,7 +346,7 @@ mod remove {
     #[test]
     fn removed_worktree_drops_out_of_list() {
         let fx = setup();
-        worktree::create(&fx.repo, "feature", None, Some(&fx.worktree_path)).unwrap();
+        fx.create_default();
 
         worktree::remove(&fx.repo, &fx.worktree_path, true).unwrap();
 

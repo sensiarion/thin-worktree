@@ -30,21 +30,27 @@ fn bump(new: &str) -> Result<()> {
         return Ok(());
     }
 
-    // (rel, from, to, required)
+    struct Replacement {
+        rel: &'static str,
+        from: String,
+        to: String,
+        required: bool,
+    }
+    let r = |rel, from, to, required| Replacement { rel, from, to, required };
     let plan = [
-        (
+        r(
             "Cargo.toml",
             format!("name = \"thin-worktree\"\nversion = \"{old}\""),
             format!("name = \"thin-worktree\"\nversion = \"{new}\""),
             true,
         ),
-        (
+        r(
             ".claude-plugin/plugin.json",
             format!("\"version\": \"{old}\""),
             format!("\"version\": \"{new}\""),
             true,
         ),
-        (
+        r(
             ".claude-plugin/plugin.json",
             format!("sensiarion/thin-worktree@v{old}"),
             format!("sensiarion/thin-worktree@v{new}"),
@@ -53,13 +59,13 @@ fn bump(new: &str) -> Result<()> {
         // Versioned binary path the plugin hooks invoke (mcp-bin cache
         // layout: ~/.mcp-bin/<owner>-<repo>/<tag>/<binary>). Must track the
         // crate version or the hooks would run a stale binary.
-        (
+        r(
             ".claude-plugin/plugin.json",
             format!("sensiarion-thin-worktree/v{old}/thin-worktree"),
             format!("sensiarion-thin-worktree/v{new}/thin-worktree"),
             true,
         ),
-        (
+        r(
             ".mcp.json",
             format!("sensiarion/thin-worktree@v{old}"),
             format!("sensiarion/thin-worktree@v{new}"),
@@ -73,8 +79,8 @@ fn bump(new: &str) -> Result<()> {
     // atomic (a missing required pattern aborts with no writes) and correct
     // (no read-modify-write clobber between same-file edits).
     let mut buffers: Vec<(PathBuf, String)> = Vec::new();
-    for (rel, from, to, required) in &plan {
-        let p = root.join(rel);
+    for step in &plan {
+        let p = root.join(step.rel);
         let idx = match buffers.iter().position(|(bp, _)| bp == &p) {
             Some(i) => Some(i),
             None => match std::fs::read_to_string(&p) {
@@ -82,18 +88,18 @@ fn bump(new: &str) -> Result<()> {
                     buffers.push((p.clone(), c));
                     Some(buffers.len() - 1)
                 }
-                Err(_) if !required => None,
-                Err(e) => return Err(e).context(format!("missing {rel}")),
+                Err(_) if !step.required => None,
+                Err(e) => return Err(e).context(format!("missing {}", step.rel)),
             },
         };
         let Some(idx) = idx else { continue };
-        if !buffers[idx].1.contains(from.as_str()) {
-            if *required {
-                bail!("pattern not found in {rel}: {from}");
+        if !buffers[idx].1.contains(&step.from) {
+            if step.required {
+                bail!("pattern not found in {}: {}", step.rel, step.from);
             }
             continue;
         }
-        buffers[idx].1 = buffers[idx].1.replace(from.as_str(), to);
+        buffers[idx].1 = buffers[idx].1.replace(&step.from, &step.to);
     }
     for (path, content) in buffers {
         std::fs::write(&path, content).with_context(|| path.display().to_string())?;

@@ -187,7 +187,7 @@ pub fn auto_cow(mut reader: impl Read) -> Option<String> {
     reader.read_to_string(&mut buf).ok()?;
     // Runs after EVERY Bash tool call; only a `git worktree add` is relevant.
     // Cheap substring bail before the full JSON parse + tokenize.
-    if !buf.contains("worktree") {
+    if !buf.contains("worktree add") {
         return None;
     }
     let v: serde_json::Value = serde_json::from_str(&buf).ok()?;

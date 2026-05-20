@@ -140,13 +140,35 @@ pub fn main_worktree(dir: &Path) -> Result<PathBuf> {
         .ok_or_else(|| Error::NotAGitRepo(dir.to_path_buf()))
 }
 
-/// If `dir` is in a LINKED worktree, return the MAIN tree path (resolved
-/// once so callers don't re-spawn git). `None` for the main tree or on any
-/// git error — callers (the SessionStart hook) degrade gracefully.
+/// If `dir` is in a LINKED worktree, return the MAIN tree path. `None` for
+/// the main tree or on any git error — callers (the SessionStart hook)
+/// degrade gracefully.
+///
+/// One git invocation: `--git-dir` differs from `--git-common-dir` exactly
+/// when we're in a linked worktree, and the common gitdir's parent is the
+/// main tree (`<main>/.git`).
 pub fn linked_worktree_main(dir: &Path) -> Option<PathBuf> {
-    let top = repo_root(dir).ok()?.canonicalize().ok()?;
-    let main = main_worktree(dir).ok()?;
-    (top != main.canonicalize().ok()?).then_some(main)
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--git-dir", "--git-common-dir"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = std::str::from_utf8(&out.stdout).ok()?;
+    let mut lines = text.lines();
+    let git_dir = lines.next()?;
+    let common = lines.next()?;
+    if git_dir == common {
+        return None;
+    }
+    let abs = if Path::new(common).is_absolute() {
+        PathBuf::from(common)
+    } else {
+        dir.join(common)
+    };
+    abs.parent().map(Path::to_path_buf)
 }
 
 /// True if `branch` exists as a local ref in `root`.
@@ -162,54 +184,54 @@ pub fn branch_exists(root: &Path, branch: &str) -> Result<bool> {
     )
 }
 
-fn collect_zero_terminated(bytes: &[u8], is_dir: bool, out: &mut Vec<Entry>) {
+fn collect_zero_terminated(bytes: &[u8], out: &mut Vec<Entry>) {
     for raw in bytes.split(|b| *b == 0) {
         if raw.is_empty() {
             continue;
         }
         let mut rel = String::from_utf8_lossy(raw).into_owned();
-        let dir = is_dir || rel.ends_with('/');
+        // `--directory` makes git append `/` to fully-ignored dirs; strip it
+        // and use that as the is_dir signal.
+        let is_dir = rel.ends_with('/');
         while rel.ends_with('/') {
             rel.pop();
         }
         if rel.is_empty() || rel == ".git" || rel.starts_with(".git/") {
             continue;
         }
-        out.push(Entry { rel, is_dir: dir });
+        out.push(Entry { rel, is_dir });
     }
 }
 
 /// Every path present on disk that a fresh `git worktree add` would NOT
 /// create: gitignored entries (fully-ignored dirs collapsed to a single
 /// entry, so `node_modules/` / `target/` are one walk) plus untracked files.
+/// Both ls-files invocations run concurrently — each forks git and is
+/// dominated by latency, so overlapping them ~halves wall time.
 pub fn non_git_entries(root: &Path) -> Result<Vec<Entry>> {
-    let ignored = run(
-        root,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-        ],
-    )?;
-    let untracked = run(
-        root,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--exclude-standard",
-            "--directory",
-        ],
-    )?;
+    const BASE: &[&str] = &[
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--directory",
+    ];
+    let (ignored, untracked) = std::thread::scope(|s| -> Result<(Vec<u8>, Vec<u8>)> {
+        let mut with_ignored: Vec<&str> = BASE.to_vec();
+        with_ignored.insert(3, "--ignored");
+        let i = s.spawn(move || run(root, &with_ignored));
+        let u = s.spawn(|| run(root, BASE));
+        Ok((
+            i.join().expect("ls-files --ignored thread")?,
+            u.join().expect("ls-files thread")?,
+        ))
+    })?;
 
     let mut entries = Vec::new();
-    collect_zero_terminated(&ignored, false, &mut entries);
-    collect_zero_terminated(&untracked, false, &mut entries);
+    collect_zero_terminated(&ignored, &mut entries);
+    collect_zero_terminated(&untracked, &mut entries);
 
-    entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+    entries.sort_unstable_by(|a, b| a.rel.cmp(&b.rel));
     entries.dedup_by(|a, b| a.rel == b.rel);
     Ok(entries)
 }
