@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a session started in a subdirectory of the main tree no longer
+  gets the main tree's non-git files cloned into that subdirectory. From a
+  subdirectory, git prints `--git-dir` absolute and `--git-common-dir`
+  relative; 0.1.1 compared the two as strings, took every subdirectory for
+  a linked worktree, and SessionStart COW-filled `node_modules/`, `.env`
+  and the rest into it — cut short by the 5 s hook timeout, so partially.
+  The paths are now compared resolved.
+- SessionStart in a subdirectory of a real linked worktree populates the
+  worktree's root, not the subdirectory. `git::linked_worktree` replaces
+  `linked_worktree_main` and returns both the main tree and the root.
+
 ## 0.1.2
 
 - New bundled skill at `skills/thin-worktree/SKILL.md`. It triggers

@@ -52,10 +52,12 @@ pub fn session_start() -> String {
     let Ok(cwd) = std::env::current_dir() else {
         return SESSION_START.to_string();
     };
-    let Some(main) = git::linked_worktree_main(&cwd) else {
+    let Some(linked) = git::linked_worktree(&cwd) else {
         return SESSION_START.to_string();
     };
-    match worktree::populate(&main, &cwd) {
+    // The worktree's root, not the session's cwd: a session started in a
+    // subdirectory would otherwise get the whole tree's non-git files there.
+    match worktree::populate(&linked.main, &linked.top) {
         Ok(r) => format!(
             "{SESSION_START}\n\n[thin-worktree] auto-COW into this worktree: \
              {} non-git entries, {} files (run `worktree_status` to see \

@@ -140,17 +140,32 @@ pub fn main_worktree(dir: &Path) -> Result<PathBuf> {
         .ok_or_else(|| Error::NotAGitRepo(dir.to_path_buf()))
 }
 
-/// If `dir` is in a LINKED worktree, return the MAIN tree path. `None` for
-/// the main tree or on any git error — callers (the SessionStart hook)
-/// degrade gracefully.
+/// A linked worktree, located from anywhere inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWorktree {
+    /// The main working tree the worktree was added from.
+    pub main: PathBuf,
+    /// The linked worktree's own root — what gets populated, whichever
+    /// subdirectory the lookup started from.
+    pub top: PathBuf,
+}
+
+/// If `dir` is inside a LINKED worktree, return it and its main tree. `None`
+/// for the main tree (or any directory inside it) and on any git error —
+/// callers (the SessionStart hook) degrade gracefully.
 ///
-/// One git invocation: `--git-dir` differs from `--git-common-dir` exactly
-/// when we're in a linked worktree, and the common gitdir's parent is the
-/// main tree (`<main>/.git`).
-pub fn linked_worktree_main(dir: &Path) -> Option<PathBuf> {
+/// One git invocation: `--git-dir` and `--git-common-dir` name the same
+/// directory exactly when we're in the main tree, and the common gitdir's
+/// parent is the main tree (`<main>/.git`).
+pub fn linked_worktree(dir: &Path) -> Option<LinkedWorktree> {
     let out = Command::new("git")
         .current_dir(dir)
-        .args(["rev-parse", "--git-dir", "--git-common-dir"])
+        .args([
+            "rev-parse",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -158,17 +173,19 @@ pub fn linked_worktree_main(dir: &Path) -> Option<PathBuf> {
     }
     let text = std::str::from_utf8(&out.stdout).ok()?;
     let mut lines = text.lines();
-    let git_dir = lines.next()?;
-    let common = lines.next()?;
-    if git_dir == common {
+    let top = PathBuf::from(lines.next()?);
+    let git_dir = dir.join(lines.next()?);
+    let common = dir.join(lines.next()?);
+    // Compared as resolved paths, never as the strings git prints: from a
+    // subdirectory of the MAIN tree git gives `--git-dir` absolute and
+    // `--git-common-dir` relative (`../../.git`). Unequal strings made every
+    // subdirectory look like a linked worktree, and SessionStart COW-filled
+    // the main tree's node_modules/.env into it.
+    if git_dir.canonicalize().ok()? == common.canonicalize().ok()? {
         return None;
     }
-    let abs = if Path::new(common).is_absolute() {
-        PathBuf::from(common)
-    } else {
-        dir.join(common)
-    };
-    abs.parent().map(Path::to_path_buf)
+    let main = common.parent()?.to_path_buf();
+    Some(LinkedWorktree { main, top })
 }
 
 /// True if `branch` exists as a local ref in `root`.

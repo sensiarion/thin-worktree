@@ -267,6 +267,60 @@ mod populate {
     }
 }
 
+mod linked_worktree {
+    use super::*;
+    use thin_worktree::git;
+
+    fn canon(p: &Path) -> PathBuf {
+        p.canonicalize().expect("path exists")
+    }
+
+    fn add_raw_worktree(fx: &Fixture) {
+        let wt = fx.worktree_path.to_str().unwrap();
+        git(&fx.repo, &["worktree", "add", "-b", "feature", wt]);
+    }
+
+    #[test]
+    fn returns_none_in_main_tree_root() {
+        let fx = setup();
+
+        assert_eq!(git::linked_worktree(&fx.repo), None);
+    }
+
+    #[test]
+    fn returns_none_in_main_tree_subdirectory() {
+        // git prints --git-dir absolute and --git-common-dir relative from
+        // here; a string comparison took this for a linked worktree.
+        let fx = setup();
+        let sub = fx.repo.join("src/deep");
+        fs::create_dir_all(&sub).unwrap();
+
+        assert_eq!(git::linked_worktree(&sub), None);
+    }
+
+    #[test]
+    fn finds_main_tree_from_linked_worktree_root() {
+        let fx = setup();
+        add_raw_worktree(&fx);
+
+        let linked = git::linked_worktree(&fx.worktree_path).expect("linked worktree");
+
+        assert_eq!(canon(&linked.main), canon(&fx.repo));
+    }
+
+    #[test]
+    fn reports_worktree_root_from_its_subdirectory() {
+        let fx = setup();
+        add_raw_worktree(&fx);
+        let sub = fx.worktree_path.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+
+        let linked = git::linked_worktree(&sub).expect("linked worktree");
+
+        assert_eq!(canon(&linked.top), canon(&fx.worktree_path));
+    }
+}
+
 mod workdirignore {
     use super::*;
 
