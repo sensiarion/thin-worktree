@@ -1,6 +1,6 @@
 [package]
 name = "thin-worktree"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.85"
 description = "COW-cloning git worktree MCP server: reflinks all non-git files (node_modules, target, .env) into new worktrees"

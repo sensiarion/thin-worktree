@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Fix: a session started in a subdirectory of the main tree no longer
   gets the main tree's non-git files cloned into that subdirectory. From a
